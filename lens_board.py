@@ -1,7 +1,7 @@
 """Rank several Solana tokens by how much their quoted USD price depends on the pool you cite.
 
 Per run: one CoinGecko Top Pools by Token Address call per token, one Token Price call for all tokens,
-and, for pools flagged idle, a read of the pool account on Solana (owner program and latest transaction).
+and, for pools flagged idle, a read of the pool account on Solana (owner program and latest signature).
 Writes one Pool Lens report per token and an index page. Read-only: nothing is signed or sent.
 """
 import argparse
@@ -13,8 +13,8 @@ import os
 from pathlib import Path
 import time
 
-from pool_lens import (ADDRESS, BASES, SOURCES, ago, comparison, fetch, is_idle, number, onchain, parse, render,
-                       token_prices)
+from pool_lens import (ADDRESS, BASES, SOURCES, ago, comparison, discover, fetch, is_idle, number, onchain, parse,
+                       render, token_prices)
 
 MATERIAL = Decimal(10_000)  # pools below this USD reserve are listed but not used for the largest-gap column
 
@@ -62,7 +62,7 @@ def board(entries, source, captured, checks=None, now=None):
         for r in e['m']['idle']:
             c = checks.get(r[0])
             seen = ('' if c is None else ' Not found on Solana.' if not c['exists'] else
-                    f' On Solana: {escape(c["program"] or "program " + (c["owner"] or "?")[:8] + "…")}, latest transaction {escape(ago(c["last"], now))}.')
+                    f' On Solana: {escape(c["program"] or "program " + (c["owner"] or "?")[:8] + "…")}, latest signature {escape(ago(c["last"], now))}.')
             finds.append(f'<li><b>{escape(e["symbol"])}</b>: <a href="https://www.geckoterminal.com/solana/pools/{r[0]}">{r[0][:8]}…</a> '
                          f'on {escape(r[1])} shows {price(r[2])}, {pct(r[2] / e["m"]["reference"] - 1)} from the reference '
                          f'and {pct(r[2] / e["m"]["cg_price"] - 1) if e["m"]["cg_price"] else "—"} from CoinGecko\'s price, '
@@ -83,7 +83,7 @@ def board(entries, source, captured, checks=None, now=None):
 {f'<p>Not ranked:</p><ul>{failed}</ul>' if failed else ''}
 <dl><dt>Spread across active pools</dt><dd>Reserve-weighted average distance between each active pool's displayed USD price and the reference (the reserve-weighted median of all returned pools). Active = reported 24h volume above $0. 1 bp = 0.01%.</dd>
 <dt>Largest gap, active ≥$10k</dt><dd>The biggest single distance among active pools with at least $10,000 in reported reserves.</dd>
-<dt>Reference vs CoinGecko price</dt><dd>Distance between the pool reference and CoinGecko's aggregated onchain token price, a check that the reference is sane.</dd>
+<dt>Reference vs CoinGecko price</dt><dd>Distance between the pool reference and CoinGecko's onchain token price. CoinGecko's price draws on largely the same pools, so this is a consistency check, not an independent source.</dd>
 <dt>Idle pools off &gt;5%</dt><dd>Pools with at least $10,000 in reported reserves, exactly $0 reported 24h volume, and a displayed price more than 5% from the reference. These are listed above with a direct read of the pool account on Solana.</dd></dl>
 <p><small>Each token uses only the first page of pools returned by the API. Reserves are reported amounts, not executable depth, and pool prices are not trade quotes. Retrieval time is not a per-pool update time.</small></p>
 <p>Data provided by <a href="https://www.coingecko.com/en/api">CoinGecko</a> · pool pages on <a href="https://www.geckoterminal.com/solana/pools">GeckoTerminal</a> · accounts on <a href="https://solscan.io">Solscan</a></p></main></body></html>'''
@@ -91,7 +91,7 @@ def board(entries, source, captured, checks=None, now=None):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('tokens', type=Path, help='JSON list of {"symbol", "mint"}')
+    p.add_argument('tokens', help='JSON list of {"symbol", "mint"}, or discover:N to take N tokens from CoinGecko top Solana pools')
     p.add_argument('outdir', type=Path)
     p.add_argument('--tier', choices=BASES, default='demo')
     p.add_argument('--replay', type=Path, help='Rebuild from files saved by an earlier run; no network calls')
@@ -102,9 +102,18 @@ def main():
         p.error('Set COINGECKO_API_KEY for --tier demo/pro, or use --tier public (keyless, rate-limited).')
     if args.outdir.exists():
         p.error(f'{args.outdir} already exists; choose a new folder so earlier snapshots stay intact.')
-    tokens = json.loads(args.tokens.read_text(encoding='utf-8'))
-    args.outdir.mkdir(parents=True)
     pause = args.pause if args.pause is not None else (6.5 if args.tier == 'public' else 0.2)
+    if args.replay:
+        tokens = json.loads((args.replay / 'tokens.json').read_text(encoding='utf-8'))
+    elif args.tokens.startswith('discover:'):
+        try:
+            tokens = discover(int(args.tokens.split(':', 1)[1]), args.tier, pause)
+        except (ValueError, OSError) as exc:
+            p.error(f'Token discovery failed: {exc}')
+    else:
+        tokens = json.loads(Path(args.tokens).read_text(encoding='utf-8'))
+    args.outdir.mkdir(parents=True)
+    (args.outdir / 'tokens.json').write_text(json.dumps(tokens, indent=1), encoding='utf-8')
     captured, source = datetime.now(timezone.utc).isoformat(timespec='seconds'), SOURCES[args.tier]
     saved = lambda name: json.loads((args.replay / name).read_text(encoding='utf-8'))
     if args.replay:
@@ -124,6 +133,8 @@ def main():
         if not ADDRESS.fullmatch(mint):
             entry['error'] = 'not a Solana mint address'
             continue
+        if i and not args.replay:
+            time.sleep(pause)  # also after a failed request, so one 429 does not cascade
         try:
             raw = saved(f'token-{i + 1}.json') if args.replay else fetch(mint, args.tier)
             entry['rows'], entry['excluded'] = parse(raw, mint)
@@ -132,8 +143,6 @@ def main():
             continue
         (args.outdir / f'token-{i + 1}.json').write_text(json.dumps(raw), encoding='utf-8')
         entry['m'] = metrics(entry['rows'], prices.get(mint))
-        if i + 1 < len(tokens) and not args.replay:
-            time.sleep(pause)
     flagged = [r[0] for e in entries for r in e['m']['idle']]
     if args.replay:
         checks = {a: dict(c, last=datetime.fromisoformat(c['last']) if c['last'] else None)

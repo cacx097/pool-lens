@@ -4,7 +4,7 @@
 
 Pool Lens reads CoinGecko's onchain pool data for a list of Solana tokens, ranks the tokens by how much their pools disagree, and finds *idle pools*: pools that report real reserves and zero trading but still display a price far from the market. For every idle pool it reads the pool account directly from Solana to show which program owns it and when anything last happened to it.
 
-In our 11 Dec 2026 snapshot of 9 tokens, two NOS pools on Meteora reported about $31.7k and $21.0k in reserves, $0 of 24h volume, and prices of $3.609 and $0.647 against CoinGecko's NOS price of about $0.28 (+1,187% and +131%). Read from Solana, their latest transactions were on 2026-02-20 and 2025-05-08. A market note that happened to quote either pool would be wildly off. (Saved run: `sample/`, rebuild it offline with `--replay`.)
+In our 11 Dec 2026 snapshot of 9 tokens, two NOS pools on Meteora reported about $31.7k and $21.0k in reserves, $0 of 24h volume, and prices of $3.609 and $0.647 against CoinGecko's NOS price of about $0.28 (+1,187% and +131%). Read from Solana, their latest signatures were on 2026-02-20 and 2025-05-08. A market note that happened to quote either pool would be wildly off. (Saved run: `sample/`, rebuild it offline with `--replay`.)
 
 ![Pool Lens Board](docs/board.png)
 ![Single-token report with the Solana check](docs/report.png)
@@ -29,10 +29,13 @@ python lens_board.py tokens.json board-public --tier public
 # Rebuild the bundled snapshot with no network at all:
 python lens_board.py tokens.json board-replay --tier public --replay sample
 
+# Or let CoinGecko pick: the first N tokens from Top Pools by Network on Solana (SOL and USDC/USDT skipped)
+python lens_board.py discover:30 board-wide --tier pro
+
 python -m unittest -v      # 12 tests, no network
 ```
 
-Open `board/index.html`; each token links to its report. The output folder must be new, so earlier snapshots are never overwritten. Each run saves the raw API responses, CoinGecko token prices and Solana checks next to the HTML (`token-N.json`, `prices.json`, `checks.json`, `run.json`), which is what `--replay` reads. Edit `tokens.json` to use your own list (`{"symbol": "...", "mint": "..."}`, full case-sensitive mint).
+Open `board/index.html`; each token links to its report. The output folder must be new, so earlier snapshots are never overwritten. Each run saves the raw API responses, CoinGecko token prices and Solana checks next to the HTML (`tokens.json`, `token-N.json`, `prices.json`, `checks.json`, `run.json`), which is what `--replay` reads, in the saved token order. Edit `tokens.json` to use your own list (`{"symbol": "...", "mint": "..."}`, full case-sensitive mint).
 
 Solana checks use `https://api.mainnet-beta.solana.com` by default; set `SOLANA_RPC_URL` to use your own node, or pass `--no-onchain` to skip them. On HTTP 429 the program waits (honouring `Retry-After`) and retries up to three times.
 
@@ -41,7 +44,8 @@ Solana checks use `https://api.mainnet-beta.solana.com` by default; set `SOLANA_
 CoinGecko data is the core of the product. Per run:
 
 1. [Top Pools by Token Address](https://docs.coingecko.com/reference/top-pools-contract-address), once per token: `/onchain/networks/solana/tokens/{mint}/pools`.
-2. Token Price by Token Addresses, once for all tokens: `/onchain/simple/networks/solana/token_price/{mints}`. This is CoinGecko's aggregated onchain price, used as an independent check on the pool reference and on each pool.
+2. Token Price by Token Addresses, in batches of up to 30 mints: `/onchain/simple/networks/solana/token_price/{mints}`. CoinGecko's onchain price is derived largely from the same main pools, so it is a consistency check on the reference and the yardstick for each pool, not an independent source.
+3. Optional: Top Pools by Network (`/onchain/networks/solana/pools?include=base_token`) to build the token list with `discover:N`.
 
 | Field | Used for |
 |---|---|
@@ -57,7 +61,7 @@ Records with a missing or non-positive price, a wrong mint or a duplicate addres
 ## How Solana is used
 
 - All prices and reserves come from Solana DEX pools (Raydium, Orca, Meteora, PumpSwap and others as returned), matched by SPL mint on CoinGecko's `solana` network.
-- Every idle pool is then read **directly from Solana** over JSON-RPC: `getAccountInfo` gives the account's owner program (labelled for Meteora, Raydium and Orca programs), and `getSignaturesForAddress` (limit 1) gives the time of the latest transaction touching the pool. That turns "this price looks stale" into a checkable onchain fact, linked to Solscan.
+- Every idle pool is then read **directly from Solana** over JSON-RPC: `getAccountInfo` gives the account's owner program (labelled for Meteora, Raydium and Orca programs), and `getSignaturesForAddress` (limit 1) gives the time of the latest signature on the pool (any transaction that names the account). That turns "this price looks stale" into a checkable onchain fact, linked to Solscan.
 - Read-only: no wallet, no signing, no transactions.
 
 ## What the numbers mean

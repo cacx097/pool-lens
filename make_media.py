@@ -25,7 +25,7 @@ html,body{{margin:0;width:1920px;height:1080px;background:#0b1526;color:#edf6ff;
 code{{font-family:Consolas,monospace;background:#203a55;padding:4px 10px;border-radius:6px;font-size:30px}}</style></head><body>{body}</body></html>'''
 CAPTION_JS = '''(t) => { let d = document.getElementById('__cap'); if (!d) { d = document.createElement('div'); d.id = '__cap';
  d.style.cssText = 'position:fixed;left:0;right:0;bottom:0;padding:22px 48px;font:34px Segoe UI,system-ui;color:#edf6ff;background:#132640ee;border-top:4px solid #85ead0;z-index:9';
- document.body.appendChild(d); } d.textContent = t; }'''
+ document.body.appendChild(d); document.body.style.paddingBottom = '160px'; } d.textContent = t; }'''
 
 
 def img(path):
@@ -72,7 +72,7 @@ def recorded_clip(browser, index_url, detail_name, out):
     page.wait_for_timeout(4500)
     page.mouse.wheel(0, 420)
     page.wait_for_timeout(5500)
-    page.evaluate(CAPTION_JS, 'Flagged pools are read straight from Solana: owner program and latest transaction.')
+    page.evaluate(CAPTION_JS, 'Flagged pools are read straight from Solana: owner program and latest signature.')
     page.evaluate("document.querySelector('h2') && document.querySelector('h2').scrollIntoView({block:'center'})")
     page.wait_for_timeout(7000)
     video = page.video.path()

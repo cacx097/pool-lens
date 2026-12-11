@@ -98,6 +98,7 @@ class ReplayTest(unittest.TestCase):
             (src / 'prices.json').write_text(json.dumps({MINT: '100'}))
             (src / 'checks.json').write_text(json.dumps({'B' * 32: {'exists': True, 'owner': 'x', 'program': None,
                                                                    'last': '2026-02-20T00:00:00+00:00'}}))
+            (src / 'tokens.json').write_text(json.dumps([{'symbol': 'SOL', 'mint': MINT}]))
             (src / 'run.json').write_text(json.dumps({'captured': '2026-12-11T05:00:00+00:00', 'source': 'fixture'}))
             tokens = Path(tmp) / 't.json'
             tokens.write_text(json.dumps([{'symbol': 'SOL', 'mint': MINT}]))
@@ -106,7 +107,7 @@ class ReplayTest(unittest.TestCase):
                             '--replay', str(src)], check=True, capture_output=True, cwd=here)
             doc = (out / 'index.html').read_text(encoding='utf-8')
             self.assertIn('Replay of run', doc)
-            self.assertIn('latest transaction 2026-02-20', doc)
+            self.assertIn('latest signature 2026-02-20', doc)
 
 
 if __name__ == '__main__':

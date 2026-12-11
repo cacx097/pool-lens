@@ -73,9 +73,33 @@ def fetch(mint, tier):
 
 def token_prices(mints, tier):
     """CoinGecko's aggregated onchain USD price per mint, from one Token Price by Token Addresses call."""
-    payload = get(f'/simple/networks/solana/token_price/{",".join(mints)}', tier)
-    prices = ((payload.get('data') or {}).get('attributes') or {}).get('token_prices') or {}
+    prices = {}
+    for i in range(0, len(mints), 30):  # the endpoint takes a bounded list of addresses per call
+        payload = get(f'/simple/networks/solana/token_price/{",".join(mints[i:i + 30])}', tier)
+        prices.update(((payload.get('data') or {}).get('attributes') or {}).get('token_prices') or {})
     return {m: number(prices.get(m)) for m in mints}
+
+
+def discover(count, tier, pause=0.0):
+    """Token mints from CoinGecko's Top Pools by Network on Solana, skipping SOL and major stablecoins."""
+    skip = {'So11111111111111111111111111111111111111112', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+            'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'}
+    found = []
+    for page in range(1, 11):
+        if page > 1:
+            time.sleep(pause)
+        payload = get(f'/networks/solana/pools?page={page}&include=base_token', tier)
+        names = {t.get('id'): (t.get('attributes') or {}).get('symbol') for t in payload.get('included') or []}
+        for row in payload.get('data') or []:
+            tid = (((row.get('relationships') or {}).get('base_token') or {}).get('data') or {}).get('id', '')
+            mint = tid.removeprefix('solana_')
+            if ADDRESS.fullmatch(mint) and mint not in skip and mint not in {m for _, m in found}:
+                found.append((str(names.get(tid) or mint[:6]), mint))
+            if len(found) >= count:
+                return [{'symbol': s, 'mint': m} for s, m in found]
+        if not payload.get('data'):
+            break
+    return [{'symbol': s, 'mint': m} for s, m in found]
 
 
 def rpc(method, params, url):
@@ -88,13 +112,13 @@ def rpc(method, params, url):
 
 
 def onchain(address, url=None):
-    """Read a pool account straight from Solana: owner program and time of the latest transaction touching it."""
+    """Read a pool account straight from Solana: owner program and time of its latest signature."""
     url = url or os.environ.get('SOLANA_RPC_URL') or RPC_DEFAULT
     info = rpc('getAccountInfo', [address, {'encoding': 'base64', 'dataSlice': {'offset': 0, 'length': 0}}], url)
     value = (info or {}).get('value')
     if not value:
         return {'exists': False, 'owner': None, 'program': None, 'last': None}
-    sigs = rpc('getSignaturesForAddress', [address, {'limit': 1}], url) or []
+    sigs = rpc('getSignaturesForAddress', [address, {'limit': 1}], url) or []  # latest signature, failed or not
     stamp = sigs[0].get('blockTime') if sigs else None
     owner = value.get('owner')
     return {'exists': True, 'owner': owner, 'program': PROGRAMS.get(owner),
@@ -191,7 +215,7 @@ def render(rows, excluded, mint, source, captured, *, cg_price=None, checks=None
             c = checks[address]
             where = escape(c['program'] or (c['owner'] or 'unknown program'))
             text = ('account not found on Solana' if not c['exists']
-                    else f'owner program {where}; latest transaction touching the pool: {escape(ago(c["last"], now))}')
+                    else f'owner program {where}; latest transaction signature on the pool: {escape(ago(c["last"], now))}')
             notes.append(f'<li><a href="https://solscan.io/account/{address}">{address[:8]}…</a> ({escape(dex)}, '
                          f'{fmt(price)}, {pct(diff)} vs. reference): {text}</li>')
     counts = '; '.join(f'{k}: {v}' for k, v in sorted(excluded.items())) or 'none'
@@ -205,14 +229,14 @@ def render(rows, excluded, mint, source, captured, *, cg_price=None, checks=None
     elif reference is None:
         notes.append('<li>Fewer than two pools report positive reserves, so no reference price is shown.</li>')
     checked = (f'<h2>Checked on Solana</h2><p>Flagged pools were read directly from a Solana RPC node '
-               f'(<code>getAccountInfo</code>, <code>getSignaturesForAddress</code>).</p><ul>{"".join(notes)}</ul>') if notes else ''
+               f'(<code>getAccountInfo</code> for the owner program, <code>getSignaturesForAddress</code> for the latest signature).</p><ul>{"".join(notes)}</ul>') if notes else ''
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Pool Lens</title>
 <style>body{{font:16px system-ui;background:#101d32;color:#edf6ff;max-width:80rem;margin:auto;padding:clamp(1rem,4vw,2rem)}}a{{color:#a5dcff}}h1{{font-size:clamp(2.1rem,5vw,4rem);margin:.2em 0}}h2{{margin-top:1.5em}}code{{overflow-wrap:anywhere}}section{{overflow:auto}}table{{width:100%;border-collapse:collapse;white-space:nowrap}}th,td{{padding:.7em;text-align:left;border-bottom:1px solid #4e668a}}caption{{text-align:left;padding:.7em 0;white-space:normal}}meter{{width:3em;accent-color:#85ead0}}mark{{background:#ffd479;color:#101d32;border-radius:.3em;padding:0 .3em;font-size:.8em}}li{{margin:.4em 0}}.summary{{background:#203a55;padding:1em;border-left:5px solid #85ead0}}small,.secondary{{color:#bfd3ee}}@media(max-width:48rem){{table,tbody,tr,td,caption{{display:block}}thead{{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}tr{{border:1px solid #4e668a;border-radius:.4em;margin:.5em 0;padding:.5em}}td{{display:flex;justify-content:space-between;gap:.4em;padding:.35em;border:none;white-space:normal}}td::before{{content:attr(data-label);color:#bfd3ee}}}}</style></head>
 <body><main><header><p>SOLANA · OBSERVED POOLS</p><h1>Pool Lens</h1><p>How much does one token's displayed USD price depend on which pool you cite?</p></header>
 <p class="summary">{summary}<br><span class="secondary">Reference change without the largest pool: {pct(sensitivity)}</span></p><p>Mint <code>{escape(mint)}</code><br>Source: {escape(source)}<br>Snapshot: {escape(captured)}</p>
 <section><table role="table"><caption>First-page results, sorted by reported USD reserves</caption><thead><tr>{heading}</tr></thead><tbody>{''.join(stats)}</tbody></table></section>
 {checked}
-<p>Excluded records: {escape(counts)}.</p><p><mark>idle</mark> marks a pool reporting exactly $0 of 24h volume whose price is more than 5% from the reference.</p><p><small>Reference = reserve-weighted median of the returned pools, shown only with at least two positive-reserve pools. "CoinGecko price" is CoinGecko's aggregated onchain token price at retrieval. Reserve share covers only this returned page and does not measure executable depth. Reported pool prices are not trade quotes. The API retrieval time is not a per-pool update time.</small></p><p>Data provided by <a href="https://www.coingecko.com/en/api">CoinGecko</a>.</p></main></body></html>'''
+<p>Excluded records: {escape(counts)}.</p><p><mark>idle</mark> marks a pool reporting exactly $0 of 24h volume whose price is more than 5% from the reference.</p><p><small>Reference = reserve-weighted median of the returned pools, shown only with at least two positive-reserve pools. "CoinGecko price" is CoinGecko's onchain token price at retrieval; it is largely derived from the same main pools, so it is a consistency check, not an independent source. Solana checks are run for idle pools with at least $10,000 in reported reserves. Reserve share covers only this returned page and does not measure executable depth. Reported pool prices are not trade quotes. The API retrieval time is not a per-pool update time.</small></p><p>Data provided by <a href="https://www.coingecko.com/en/api">CoinGecko</a>.</p></main></body></html>'''
 
 
 def main():
@@ -247,7 +271,7 @@ def main():
         checks = {}
         if not args.no_onchain and not args.snapshot:
             for r in rows:
-                if is_idle(r[4], r[2] / reference - 1 if reference else None):
+                if r[3] >= Decimal(10_000) and is_idle(r[4], r[2] / reference - 1 if reference else None):
                     checks[r[0]] = onchain(r[0])
         with args.output.open('x', encoding='utf-8') as file:
             file.write(render(rows, excluded, args.mint, source, snapshot_time, cg_price=cg_price, checks=checks))
