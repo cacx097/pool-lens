@@ -4,7 +4,7 @@
 
 Pool Lens reads CoinGecko's onchain pool data for a list of Solana tokens, ranks the tokens by how much their pools disagree, and finds *idle pools*: pools that report real reserves and zero trading but still display a price far from the market. For every idle pool it reads the pool account directly from Solana to show which program owns it and when anything last happened to it.
 
-In our 11 Dec 2026 snapshot of 9 tokens, two NOS pools on Meteora reported about $31.7k and $21.0k in reserves, $0 of 24h volume, and prices of $3.609 and $0.647 against CoinGecko's NOS price of about $0.28 (+1,187% and +131%). Read from Solana, their latest signatures were on 2026-02-20 and 2025-05-08. A market note that happened to quote either pool would be wildly off. (Saved run: `sample/`, rebuild it offline with `--replay`.)
+In our 11 Dec 2026 snapshot of 9 tokens, two NOS pools on Meteora reported about $31.7k and $21.0k in reserves, $0 of 24h volume, and prices of $3.609 and $0.647 against CoinGecko's NOS price of about $0.28 (+1,187% and +131%). Read from Solana, their latest signatures were on 2026-02-20 and 2025-05-08. A market note that happened to quote either pool would be wildly off. (Saved run: `sample/`, rebuild it offline with `--replay`.) A second run at 12:37 UTC the same day with the hackathon Pro (Analyst) key (`sample-pro/`) returned all 9 tokens; the $21.0k NOS pool was still idle at +132%, and the $31.7k pool no longer appeared in the first page of NOS pools.
 
 ![Pool Lens Board](docs/board.png)
 ![Single-token report with the Solana check](docs/report.png)
