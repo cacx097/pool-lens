@@ -1,0 +1,6 @@
+out/
+board*/
+*.html
+!docs/*.html
+.env
+__pycache__/
