@@ -1,6 +1,7 @@
 out/
 board*/
 *.html
-!docs/*.html
+!sample/*.html
 .env
 __pycache__/
+video/
