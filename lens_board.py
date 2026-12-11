@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from html import escape
 import json
+import os
 from pathlib import Path
 import time
 
@@ -82,6 +83,8 @@ def main():
     p.add_argument('--replay', type=Path, help='Rebuild from token-N.json files saved by an earlier run; no API calls')
     p.add_argument('--pause', type=float, default=None, help='Seconds between requests (default 6.5 for public, 0.2 otherwise)')
     args = p.parse_args()
+    if not args.replay and BASES[args.tier][1] and not os.environ.get('COINGECKO_API_KEY'):
+        p.error('Set COINGECKO_API_KEY for --tier demo/pro, or use --tier public (keyless, rate-limited).')
     tokens = json.loads(args.tokens.read_text(encoding='utf-8'))
     args.outdir.mkdir(parents=True, exist_ok=False)
     pause = args.pause if args.pause is not None else (6.5 if args.tier == 'public' else 0.2)
